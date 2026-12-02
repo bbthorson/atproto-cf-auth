@@ -24,6 +24,10 @@ describe("negotiateScope", () => {
     expect(scope).toBe("atproto repo:a space:x");
   });
 
+  it("adds a conditional scope with no test", async () => {
+    expect(await negotiateScope("atproto", [{ scope: "space:x" }, { scope: "space:y", when: () => false }], PDS)).toBe("atproto space:x");
+  });
+
   it("hands each test the account's PDS", async () => {
     const when = vi.fn(() => true);
     await negotiateScope("atproto", [{ scope: "space:x", when }], PDS);

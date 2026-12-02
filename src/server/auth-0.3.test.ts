@@ -120,6 +120,53 @@ describe("scopes", () => {
   });
 });
 
+describe("a refused conditional scope", () => {
+  const login = (auth: ReturnType<typeof makeAuth>) =>
+    auth.handle(
+      new Request(`${ORIGIN}/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify({ handle: "alice.test" }),
+      }),
+    );
+  /** What the client throws for an authorization server's error response. */
+  const oauthError = (error: string) => Object.assign(new Error(`OAuth "${error}" error`), { error });
+
+  it("asks for a conditional scope with no test", async () => {
+    resolveAccountTo("https://pds.example");
+    const authorize = vi.spyOn(OAuthClient.prototype, "authorize").mockResolvedValue(new URL("https://pds.example/x"));
+    await login(makeAuth({ conditionalScopes: [{ scope: "space:a" }] }));
+    expect(authorize.mock.calls[0]![1]).toMatchObject({ scope: "atproto space:a" });
+  });
+
+  it("is dropped and the sign-in asked again with the base scope", async () => {
+    resolveAccountTo("https://pds.example");
+    const authorize = vi
+      .spyOn(OAuthClient.prototype, "authorize")
+      .mockRejectedValueOnce(oauthError("invalid_scope"))
+      .mockResolvedValueOnce(new URL("https://pds.example/oauth/authorize?request_uri=y"));
+    const res = await login(makeAuth({ scope: "atproto repo:a", conditionalScopes: [{ scope: "space:a" }] }));
+    expect(res!.status).toBe(200);
+    expect(await res!.json()).toEqual({ url: "https://pds.example/oauth/authorize?request_uri=y" });
+    expect(authorize.mock.calls.map((c) => (c[1] as { scope: string }).scope)).toEqual(["atproto repo:a space:a", "atproto repo:a"]);
+    // The same flow both times: the retry keeps the state the callback will read.
+    expect((authorize.mock.calls[1]![1] as { state: string }).state).toBe((authorize.mock.calls[0]![1] as { state: string }).state);
+  });
+
+  it("isn't retried when the base scope alone was refused, or for any other error", async () => {
+    resolveAccountTo("https://pds.example");
+    const baseOnly = vi.spyOn(OAuthClient.prototype, "authorize").mockRejectedValue(oauthError("invalid_scope"));
+    expect((await login(makeAuth({ conditionalScopes: [{ scope: "space:a", when: () => false }] })))!.status).toBe(502);
+    expect(baseOnly).toHaveBeenCalledTimes(1);
+
+    vi.restoreAllMocks();
+    resolveAccountTo("https://pds.example");
+    const other = vi.spyOn(OAuthClient.prototype, "authorize").mockRejectedValue(oauthError("invalid_request"));
+    expect((await login(makeAuth({ conditionalScopes: [{ scope: "space:a" }] })))!.status).toBe(502);
+    expect(other).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("confidential client", () => {
   const keyJwk = async (kid = "k1") => (await JoseKey.generate(["ES256"], kid)).privateJwk!;
 

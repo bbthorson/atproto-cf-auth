@@ -51,10 +51,12 @@ export interface AtprotoAuthOptions {
    */
   scope?: string;
   /**
-   * Scopes asked for only when the PDS signing someone in can honour them, such
-   * as space scopes, which most PDSes don't support yet and which fail the whole
-   * sign-in where they aren't. Each is still published in the client metadata,
-   * which bounds what the client may ask for. See `pdsServesMethod`.
+   * Scopes asked for besides `scope` where the PDS may not honour them, such as
+   * space scopes. Each is asked for unless its `when` test fails; if the
+   * authorization server refuses the request with `invalid_scope`, the sign-in
+   * is asked again with `scope` alone, so a conditional scope never costs
+   * anyone their sign-in. Each is still published in the client metadata,
+   * which bounds what the client may ask for.
    */
   conditionalScopes?: ConditionalScope[];
   /**
@@ -311,6 +313,11 @@ interface FlowState {
 const NONCE_COOKIE = "bsky_auth_nonce";
 const NONCE_TTL_SECONDS = 15 * 60;
 const DEFAULT_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+/** An authorization server's `invalid_scope` refusal (`OAuthResponseError`, which the client doesn't export). */
+function isInvalidScope(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { error?: unknown }).error === "invalid_scope";
+}
 
 function isLoopback(url: URL): boolean {
   return url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "localhost";
@@ -622,13 +629,24 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
       }
       // `state` is kept server-side by the client and handed back by callback();
       // only a random key travels through the PDS.
-      authorizeUrl = await client.authorize(target, {
-        state: JSON.stringify(state),
-        // A server has no account to test conditional scopes against yet.
-        scope: isServer ? scope : await scopeFor(client, target),
-        ...(redirectUri ? { redirect_uri: redirectUri } : {}),
-        ...(prompt ? { prompt } : {}),
-      });
+      const ask = (asked: string) =>
+        client.authorize(target, {
+          state: JSON.stringify(state),
+          scope: asked,
+          ...(redirectUri ? { redirect_uri: redirectUri } : {}),
+          ...(prompt ? { prompt } : {}),
+        });
+      // A server has no account to test conditional scopes against yet.
+      const asked = isServer ? scope : await scopeFor(client, target);
+      try {
+        authorizeUrl = await ask(asked);
+      } catch (err) {
+        // A server that refuses a conditional scope is asked again without
+        // them: the scope was optional, the sign-in isn't. atproto requires
+        // PAR, so the refusal arrives here, before anyone is sent away.
+        if (asked === scope || !isInvalidScope(err)) throw err;
+        authorizeUrl = await ask(scope);
+      }
     } catch (err) {
       // Only a failed handle → DID lookup is the person's typo; a PDS that
       // won't serve its OAuth metadata is ours or theirs to fix.

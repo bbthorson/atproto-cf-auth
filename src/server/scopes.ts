@@ -1,12 +1,13 @@
 /**
  * Scopes asked for only where they can be granted.
  *
- * A permission the user's PDS can't honour has no business on their consent
- * screen, and a strict authorization server is within its rights to reject the
- * whole sign-in over it (`invalid_scope`): space scopes asked of a PDS without
- * spaces fail the login outright, not just the feature. So an app lists the
- * scopes it always needs in `scope`, and the rest as conditional scopes, each
- * asked for only when its test passes for the PDS signing this person in.
+ * A strict authorization server is within its rights to reject a whole
+ * sign-in over one scope it doesn't know (`invalid_scope`), so a scope only
+ * some PDSes honour, such as a space scope, must never cost the person their
+ * sign-in. An app lists the scopes it always needs in `scope`, and the rest as
+ * conditional scopes. Each is asked for unless its optional test says
+ * otherwise, and when the authorization server refuses the request with
+ * `invalid_scope`, the sign-in is asked again with `scope` alone.
  *
  * Every scope either list names is published in the client metadata all the
  * same: the metadata's `scope` bounds what the client may ask for, and some
@@ -26,8 +27,13 @@ export interface PdsInfo {
 export interface ConditionalScope {
   /** One or more space-separated scopes. */
   scope: string;
-  /** Whether to ask for `scope` when this account signs in. A test that throws counts as false. */
-  when: (pds: PdsInfo) => boolean | Promise<boolean>;
+  /**
+   * Whether to ask for `scope` when this account signs in; absent, always ask.
+   * A test that throws counts as false. A test is a pre-filter, not what keeps
+   * the sign-in safe: a refused scope is dropped and the sign-in retried
+   * either way. Use one to keep a scope off servers known not to honour it.
+   */
+  when?: (pds: PdsInfo) => boolean | Promise<boolean>;
 }
 
 /** Space-separated scopes, each once, in first-seen order. */
@@ -39,12 +45,12 @@ export function joinScopes(...scopes: (string | undefined)[]): string {
   return [...seen].join(" ");
 }
 
-/** The base scope plus every conditional scope whose test passes for this PDS. */
+/** The base scope plus every conditional scope with no test or whose test passes for this PDS. */
 export async function negotiateScope(base: string, conditional: readonly ConditionalScope[], pds: PdsInfo): Promise<string> {
   const granted = await Promise.all(
     conditional.map(async (c) => {
       try {
-        return (await c.when(pds)) ? c.scope : undefined;
+        return !c.when || (await c.when(pds)) ? c.scope : undefined;
       } catch {
         return undefined;
       }
@@ -70,8 +76,11 @@ const DESCRIBE = "community.lexicon.service.describe";
  * Asks the PDS's `community.lexicon.service.describe`, a community convention
  * (the lexicon.community set) that a service uses to list the methods it
  * serves. A PDS that doesn't answer, answers with an error, or doesn't list
- * `nsid` fails the test: an optional scope is left off rather than risk the
- * sign-in. Answers are cached per PDS.
+ * `nsid` fails the test, and the scope is left off. Bluesky's reference PDS
+ * doesn't serve this method, so the test fails there even where the PDS
+ * serves `nsid`: use it only where your users' PDSes are known to answer it. A
+ * refused scope is retried without in any case, so no test is needed for
+ * safety. Answers are cached per PDS.
  *
  * ```ts
  * conditionalScopes: [
