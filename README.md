@@ -214,30 +214,31 @@ scopes: `repo:com.example.post` to write a collection, `rpc:com.example.method?a
 to call another service with auth their PDS signs, `space:…` for permissioned
 spaces. (`transition:generic` still works, and grants everything.)
 
-Some scopes only work on some PDSes. Space scopes asked of a PDS without spaces
-fail the whole sign-in with `invalid_scope`, not just the feature. List those as
-`conditionalScopes`: each is asked for only when its test passes for the PDS
-signing that person in.
+Some scopes only work on some PDSes, and a strict authorization server may
+refuse a whole sign-in with `invalid_scope` over one it doesn't know. List those
+as `conditionalScopes`. Each is asked for at sign-in; if the server refuses the
+request with `invalid_scope`, the sign-in is asked again with `scope` alone, so
+a conditional scope never costs anyone their sign-in. (atproto requires pushed
+authorization requests, so the refusal comes back before anyone is sent to the
+server.) Check the session's granted scope before using one.
 
 ```ts
-import { pdsServesMethod } from "@bbthorson/atproto-cf-auth/server";
-
 createAtprotoAuth({
   // ...
   scope: "atproto repo:com.example.post",
   conditionalScopes: [
-    {
-      scope: "space:com.example.notes?authority=*&skey=*&action=read&action=create",
-      when: pdsServesMethod("com.atproto.space.getDelegationToken"),
-    },
+    { scope: "space:com.example.notes?authority=*&skey=*&action=read&action=create" },
   ],
 });
 ```
 
-`pdsServesMethod` asks the PDS's `community.lexicon.service.describe`, a
-community convention for listing the methods a service serves, and fails the
-test (leaving the scope off) when the PDS doesn't answer. `when` can be any
-function of `{ did, pds, issuer }`.
+A conditional scope can also carry a `when` test, any function of
+`{ did, pds, issuer }`, to leave it off servers you know won't honour it; a
+test that fails or throws leaves it off. `pdsServesMethod(nsid)` is one such
+test: it asks the PDS's `community.lexicon.service.describe`, a community
+convention for listing the methods a service serves. Bluesky's reference PDS
+doesn't serve that method, so it fails there even where the PDS supports the
+method; use it only where you know the PDSes your users are on answer it.
 
 The client metadata publishes `scope` and every conditional scope, whichever a
 given sign-in asks for. That `scope` is the most the client may ever ask for, and
