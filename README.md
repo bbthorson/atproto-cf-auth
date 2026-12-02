@@ -270,18 +270,8 @@ work with no request (a queue consumer, a scheduled job), use
 
 ### Sessions handed over
 
-Some authorization servers hand an app a session for another account outside
-the redirect flow: a group host creating a group account for the app, say.
-
-```ts
-const { did, session, response } = await auth.obtainSession(
-  "https://groups.example/xrpc/fyi.opensocial.provisionGroup",
-  { handle: "thornwood", displayName: "Thornwood" },
-  { headers: { authorization: `Bearer ${serviceAuthFromTheFounder}` } },
-);
-```
-
-It POSTs the body as JSON the way a token request is made: with the app's
+Some authorization servers hand an app a session outside the redirect flow.
+`auth.obtainSession(endpoint, body, init)` accepts one. It POSTs the body as JSON the way a token request is made: with the app's
 `client_id` (and a client assertion when confidential) and a DPoP proof for a
 fresh key, answering one nonce challenge. The response must hold an OAuth token
 response at `session` or as its whole body. The session is kept only if the
