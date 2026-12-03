@@ -60,6 +60,15 @@ export interface AtprotoAuthOptions {
    */
   conditionalScopes?: ConditionalScope[];
   /**
+   * Scopes asked for only on the sign-ins that ask for them, through
+   * `authorize`'s `extraScope`: a step up for a few people, such as a business
+   * claiming its account, that everyone else's consent screen shouldn't list.
+   * Published in the client metadata, like every scope the client may ask for.
+   * Optional like a conditional scope: refused with `invalid_scope`, the
+   * sign-in is asked again with `scope` alone, so check the granted scope.
+   */
+  extraScopes?: string[];
+  /**
    * Private signing keys (ES256 JWKs with a `kid`, as objects or JSON strings)
    * that make this a confidential client: token requests are authenticated with
    * `private_key_jwt`, and the public halves are served at
@@ -195,6 +204,12 @@ export type AuthorizeTarget =
     };
 
 export interface AuthorizeOptions {
+  /**
+   * Scopes to ask for on this sign-in besides `scope` (space-separated), each
+   * one listed in `extraScopes`. Not for a sign-up (`server`), which asks for
+   * `scope` alone.
+   */
+  extraScope?: string;
   /**
    * Passed to the authorization server. `"create"` asks for its sign-up page
    * (checked first against the `prompt_values_supported` it publishes: if it
@@ -340,7 +355,8 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
   const scope = options.scope ?? "atproto";
   const conditionalScopes = options.conditionalScopes ?? [];
   // What the client may ask for: everything it ever asks for.
-  const publishedScope = joinScopes(scope, ...conditionalScopes.map((c) => c.scope));
+  const extraScopes = new Set(joinScopes(...(options.extraScopes ?? [])).split(" ").filter(Boolean));
+  const publishedScope = joinScopes(scope, ...conditionalScopes.map((c) => c.scope), ...extraScopes);
   const sessionTtl = options.sessionTtlSeconds ?? DEFAULT_SESSION_TTL_SECONDS;
   const identityOnly = options.mode === "identity";
   const signUpServers = (options.signUpServers ?? ["https://bsky.social"]).map((raw) => {
@@ -602,6 +618,13 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
     }
     const prompt = input.prompt;
 
+    const extra = joinScopes(input.extraScope);
+    for (const token of extra.split(" ").filter(Boolean)) {
+      if (!extraScopes.has(token)) {
+        throw new Error(`atproto-cf-auth: ${token} isn't an extra scope; add it to \`extraScopes\``);
+      }
+    }
+
     const callbackPath = input.callbackPath ?? "/callback";
     if (!callbackPaths.includes(callbackPath)) {
       throw new Error(`atproto-cf-auth: ${callbackPath} isn't a callback path; add it to \`callbackPaths\``);
@@ -637,12 +660,12 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
           ...(prompt ? { prompt } : {}),
         });
       // A server has no account to test conditional scopes against yet.
-      const asked = isServer ? scope : await scopeFor(client, target);
+      const asked = isServer ? scope : joinScopes(await scopeFor(client, target), extra);
       try {
         authorizeUrl = await ask(asked);
       } catch (err) {
-        // A server that refuses a conditional scope is asked again without
-        // them: the scope was optional, the sign-in isn't. atproto requires
+        // A server that refuses a conditional or extra scope is asked again
+        // without them: the scope was optional, the sign-in isn't. atproto requires
         // PAR, so the refusal arrives here, before anyone is sent away.
         if (asked === scope || !isInvalidScope(err)) throw err;
         authorizeUrl = await ask(scope);

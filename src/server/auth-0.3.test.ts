@@ -167,6 +167,43 @@ describe("a refused conditional scope", () => {
   });
 });
 
+describe("extra scopes", () => {
+  const signIn = (auth: ReturnType<typeof makeAuth>, extraScope?: string) =>
+    auth.authorize(new Request(`${ORIGIN}/auth/login`, { method: "POST", headers: { origin: ORIGIN } }), {
+      handle: "alice.test",
+      ...(extraScope ? { extraScope } : {}),
+    });
+
+  it("publishes them, and asks for one only on the sign-in that asks", async () => {
+    resolveAccountTo("https://pds.example");
+    const authorize = vi.spyOn(OAuthClient.prototype, "authorize").mockResolvedValue(new URL("https://pds.example/x"));
+    const auth = makeAuth({ scope: "atproto", conditionalScopes: [{ scope: "space:a" }], extraScopes: ["space:b?manage=create"] });
+    expect(auth.clientMetadata(ORIGIN).scope).toBe("atproto space:a space:b?manage=create");
+
+    await signIn(auth);
+    await signIn(auth, "space:b?manage=create");
+    expect(authorize.mock.calls.map((c) => (c[1] as { scope: string }).scope)).toEqual([
+      "atproto space:a",
+      "atproto space:a space:b?manage=create",
+    ]);
+  });
+
+  it("drops it when the server refuses it, like a conditional scope", async () => {
+    resolveAccountTo("https://pds.example");
+    const authorize = vi
+      .spyOn(OAuthClient.prototype, "authorize")
+      .mockRejectedValueOnce(Object.assign(new Error("refused"), { error: "invalid_scope" }))
+      .mockResolvedValueOnce(new URL("https://pds.example/y"));
+    const result = await signIn(makeAuth({ extraScopes: ["space:b"] }), "space:b");
+    expect(result.ok).toBe(true);
+    expect(authorize.mock.calls.map((c) => (c[1] as { scope: string }).scope)).toEqual(["atproto space:b", "atproto"]);
+  });
+
+  it("refuses a scope the client doesn't declare", async () => {
+    await expect(signIn(makeAuth({ extraScopes: ["space:b"] }), "space:c")).rejects.toThrow(/isn't an extra scope/);
+  });
+});
+
 describe("confidential client", () => {
   const keyJwk = async (kid = "k1") => (await JoseKey.generate(["ES256"], kid)).privateJwk!;
 
