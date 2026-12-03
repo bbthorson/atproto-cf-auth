@@ -240,9 +240,31 @@ convention for listing the methods a service serves. Bluesky's reference PDS
 doesn't serve that method, so it fails there even where the PDS supports the
 method; use it only where you know the PDSes your users are on answer it.
 
-The client metadata publishes `scope` and every conditional scope, whichever a
-given sign-in asks for. That `scope` is the most the client may ever ask for, and
-some authorization servers reject a request for anything beyond it.
+Some scopes are for a few people only: a business claiming its account, say,
+needs a grant every other person's consent screen shouldn't list. Declare those
+as `extraScopes`, and ask for them on that one sign-in with `authorize`'s
+`extraScope`:
+
+```ts
+const auth = createAtprotoAuth({
+  // ...
+  extraScopes: ["space:com.example.shop?action=read&manage=create"],
+});
+
+const result = await auth.authorize(request, {
+  handle,
+  extraScope: "space:com.example.shop?action=read&manage=create",
+});
+```
+
+An extra scope is dropped and the sign-in asked again when the server refuses it
+with `invalid_scope`, like a conditional scope, so read the granted scope before
+relying on it. Asking for one not declared in `extraScopes` throws.
+
+The client metadata publishes `scope`, every conditional scope and every extra
+scope, whichever a given sign-in asks for. That `scope` is the most the client
+may ever ask for, and some authorization servers reject a request for anything
+beyond it.
 
 ### Confidential client
 
