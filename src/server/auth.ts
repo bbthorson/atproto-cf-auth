@@ -264,9 +264,9 @@ export interface AtprotoAuth {
    */
   authorize(request: Request, input: AuthorizeInput): Promise<AuthorizeResult>;
   /**
-   * Handles `GET {basePath}/client-metadata.json`, `GET {basePath}/session`,
-   * `POST {basePath}/login`, `GET {basePath}/callback` and
-   * `POST {basePath}/logout`. Returns `null` for anything else, so it can sit
+   * Handles `GET {basePath}/client-metadata.json`, `GET {basePath}/jwks.json`,
+   * `GET {basePath}/session`, `POST {basePath}/login`, `GET {basePath}/callback`
+   * and `POST {basePath}/logout`. Returns `null` for anything else, so it can sit
    * in front of an app's own router.
    */
   handle(request: Request): Promise<Response | null>;
