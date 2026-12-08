@@ -81,7 +81,7 @@ With Astro: call `auth.handle(context.request)` from middleware or from an
 **Options:** `appName` (a string, or a function of the origin for one deploy
 serving several names), `basePath` (default `/auth`), `redirectTo` (default `/`), `scope`
 (default `atproto`, which proves identity only; see [Scopes](#scopes)),
-`conditionalScopes`, `privateKeys` (see [Confidential client](#confidential-client)),
+`conditionalScopes`, `extraScopes`, `privateKeys` (see [Confidential client](#confidential-client)),
 `origin` (see [Outside a request](#outside-a-request)), `sessionTtlSeconds`
 (default 30 days), `cookieName`, `metadata` (logo, terms and privacy URLs for the
 consent screen), `mode`, `callbackPaths`, `onSignIn` and `onSignInError` (see
@@ -299,8 +299,8 @@ fresh key, answering one nonce challenge. The response must hold an OAuth token
 response at `session` or as its whole body. The session is kept only if the
 endpoint belongs to the account's own authorization server, then stored like a
 sign-in's, so `restore(did)` returns it from then on. Otherwise it throws
-`ObtainSessionError`, whose `error` is the endpoint's code or `NoSession`,
-`WrongAuthServer` or `UnresolvableAccount`.
+`ObtainSessionError`, whose `error` is the endpoint's code or `UpstreamFailure`,
+`NoSession`, `WrongAuthServer` or `UnresolvableAccount`.
 
 ### Lock
 
@@ -425,8 +425,8 @@ const controller = createSignInController({
   typeahead: true,                                    // off by default: it sends keystrokes to Bluesky
 });
 controller.subscribe(() => render(controller.getState()));
-// state: { query, suggestions, activeIndex, accounts, status, error, pending }
-// actions: setQuery, moveActive, closeSuggestions, submit, choose(account), forget(did), setError
+// state: { query, suggestions, activeIndex, accounts, status, error, pending, action }
+// actions: setQuery, moveActive, setActive, closeSuggestions, submit, signUp, choose(account), forget(did), setError, destroy
 ```
 
 The controller owns everything that isn't markup: debounced, cancelled
@@ -458,7 +458,7 @@ picture), `__identity`, `__name`, `__handle`, `__button`, `__error`.
 
 For a starting point, import `@bbthorson/atproto-cf-auth/element.css`. It
 inherits the page's font and text colour, and takes its other choices from
-custom properties (`--bsky-sign-in-accent`, `-surface`, `-border`, `-muted`,
+custom properties (`--bsky-sign-in-accent`, `-accent-text`, `-surface`, `-border`, `-muted`,
 `-hover`, `-error`, `-radius`, `-card-radius`, `-avatar-size`, `-gap`), so a
 few lines make it match the site.
 
