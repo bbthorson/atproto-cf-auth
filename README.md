@@ -126,6 +126,37 @@ const auth = createAtprotoAuth({
 });
 ```
 
+**Keeping one grant.** Identity mode keeps nothing, with one exception: a
+sign-in granted any of your `extraScopes` keeps its OAuth session, so the app
+can act with that grant later. Ask for it on the sign-in where the person
+chooses the feature, and every other sign-in stays identity-only:
+
+```ts
+const auth = createAtprotoAuth({
+  // ...
+  mode: "identity",
+  extraScopes: ["repo:app.bsky.feed.post?action=create blob:video/*"],
+  async onSignIn({ user, keptSession, scope }) {
+    if (keptSession) await markPostingConnected(user.did, scope);
+    // ...
+  },
+});
+
+// The "connect posting" button:
+await auth.authorize(request, { handle, extraScope: "repo:app.bsky.feed.post?action=create blob:video/*" });
+
+// Later, from any request or job:
+const session = await auth.restore(did, { origin: "https://app.example" });
+// To disconnect: await session?.signOut();
+```
+
+`onSignIn` is told `keptSession` and the granted `scope`. A server that narrows
+the grant to `atproto` keeps nothing, and `keptSession` is false. Ordinary
+sign-ins never touch a kept session: until the callback decides, a sign-in's
+session is stored under its own key. A second extra-scope sign-in for the same
+DID replaces the kept session, and revokes the old one's tokens first. Make
+the client confidential (below) if the grant should last between visits.
+
 `onSignIn` (in either mode) may return a `Response` to answer the callback
 itself; in the default `"session"` mode the library's session cookie is added to
 it. A throw fails the sign-in as `callback_failed`. `onSignInError` gets every

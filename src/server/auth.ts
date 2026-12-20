@@ -115,6 +115,12 @@ export interface AtprotoAuthOptions {
    * the sign-in is verified, so nothing that can act on the account is kept.
    * For apps that already have sessions and only need "this person controls
    * this DID".
+   *
+   * One exception: a sign-in granted any of `extraScopes` keeps its OAuth
+   * session, so the app can act with that grant later through `restore(did)`.
+   * `onSignIn` is told (`keptSession`). Ordinary sign-ins never touch a kept
+   * session; another extra-scope sign-in for the same DID replaces it (the old
+   * tokens are revoked first). To end it, `(await restore(did))?.signOut()`.
    */
   mode?: "session" | "identity";
   /**
@@ -156,6 +162,14 @@ export interface SignInEvent {
   /** The callback request. */
   request: Request;
   flow: SignInFlow;
+  /** The scope the authorization server granted, when it could be read. */
+  scope?: string;
+  /**
+   * Whether the library kept this sign-in's OAuth session. Always true in
+   * `"session"` mode. In `"identity"` mode, true only when the grant includes
+   * one of `extraScopes`; the session is then available from `restore(did)`.
+   */
+  keptSession: boolean;
 }
 
 /** What `onSignInError` is told. */
@@ -382,6 +396,10 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
   const runtimeImplementation = webRuntime(options.requestLock);
   const clients = new Map<string, OAuthClient>();
   const sessions = sessionStore(store, sealer);
+  // Identity mode's sign-ins are stored apart until the callback decides to
+  // keep one, so revoking an ordinary sign-in never deletes a kept session.
+  const signInSessions = identityOnly ? sessionStore(store, sealer, "oauth-signin:") : sessions;
+  const signInClients = new Map<string, OAuthClient>();
   const states = stateStore(store, sealer);
 
   // Private keys are imported once, on first use: importing is async, and a
@@ -436,8 +454,15 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
     };
   }
 
-  async function clientFor(origin: string): Promise<OAuthClient> {
-    let client = clients.get(origin);
+  /**
+   * The client for an origin. `signIn` is the one that runs sign-ins (authorize
+   * and callback); it differs from the other only in identity mode, where it
+   * stores sessions apart (`signInSessions`). Both share the state store, and
+   * `restore` and every PDS call use the other one.
+   */
+  async function clientFor(origin: string, kind: "kept" | "signIn" = "kept"): Promise<OAuthClient> {
+    const cache = kind === "signIn" && identityOnly ? signInClients : clients;
+    let client = cache.get(origin);
     if (!client) {
       const keys = confidential(new URL(origin)) ? await keyset() : undefined;
       client = new OAuthClient({
@@ -445,14 +470,20 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
         clientMetadata: clientMetadata(origin),
         ...(keys ? { keyset: keys } : {}),
         stateStore: states,
-        sessionStore: sessions,
+        sessionStore: cache === signInClients ? signInSessions : sessions,
         runtimeImplementation,
         handleResolver,
         didResolver: edgeDidResolver,
       });
-      clients.set(origin, client);
+      cache.set(origin, client);
     }
     return client;
+  }
+
+  /** Does a granted scope include any of `extraScopes`? */
+  function grantsExtra(granted: string | undefined): boolean {
+    if (!granted || extraScopes.size === 0) return false;
+    return granted.split(" ").some((token) => extraScopes.has(token));
   }
 
   function originFor(explicit: string | undefined): string {
@@ -641,7 +672,7 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
 
     let authorizeUrl: URL;
     try {
-      const client = await clientFor(url.origin);
+      const client = await clientFor(url.origin, "signIn");
       const redirectUri = redirectUriFor(client, callbackPath);
       if (prompt === "create") {
         // Send nobody to a sign-up page the server says it doesn't have.
@@ -756,7 +787,7 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
       return withCookie(response ?? errorRedirect(request, code, state?.r), clearNonce);
     };
 
-    const client = await clientFor(url.origin);
+    const client = await clientFor(url.origin, "signIn");
     let result: Awaited<ReturnType<OAuthClient["callback"]>>;
     try {
       // The token request names the redirect URI the sign-in was sent to; the
@@ -791,16 +822,46 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
     } catch {
       // The sign-in is valid without a handle; the DID is what matters.
     }
-    // Identity only: the sign-in has proved the DID, and the tokens would
-    // only be something to leak. Revoked at the authorization server and
-    // deleted from the store.
-    if (identityOnly) await result.session.signOut().catch(() => undefined);
+    let granted: string | undefined;
+    try {
+      granted = (await result.session.getTokenInfo(false)).scope;
+    } catch {
+      // Unreadable: treated as a grant of nothing extra.
+    }
+    let keptSession = !identityOnly;
+    if (identityOnly) {
+      if (grantsExtra(granted)) {
+        // Kept: move it from the sign-in store to the kept one. A session
+        // already kept for this DID is revoked first, so its tokens don't
+        // outlive the grant that replaces them.
+        const kept = await clientFor(url.origin);
+        const previous = await kept.restore(did, false).catch(() => null);
+        await previous?.signOut().catch(() => undefined);
+        const stored = await signInSessions.get(did);
+        if (stored) {
+          await sessions.set(did, stored);
+          keptSession = true;
+        }
+        await signInSessions.del(did);
+      } else {
+        // Identity only: the sign-in has proved the DID, and the tokens would
+        // only be something to leak. Revoked at the authorization server and
+        // deleted from the sign-in store; a kept session is untouched.
+        await result.session.signOut().catch(() => undefined);
+      }
+    }
 
     const signedInAt = new Date().toISOString();
     const user: User = { did, signedInAt, ...(handle ? { handle } : {}) };
     let response: Response | void;
     try {
-      response = await options.onSignIn?.({ user, request, flow: flowOf(state) });
+      response = await options.onSignIn?.({
+        user,
+        request,
+        flow: flowOf(state),
+        keptSession,
+        ...(granted ? { scope: granted } : {}),
+      });
     } catch (err) {
       return fail("callback_failed", state, err);
     }
