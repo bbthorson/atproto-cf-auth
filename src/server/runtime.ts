@@ -71,6 +71,12 @@ export function stateStore(store: AuthStore, sealer: Sealer): StateStore {
   return dpopStore<InternalStateData>(store, sealer, "state:", STATE_TTL_SECONDS);
 }
 
-export function sessionStore(store: AuthStore, sealer: Sealer): SessionStore {
-  return dpopStore<Session>(store, sealer, "oauth:", OAUTH_SESSION_TTL_SECONDS);
+/**
+ * The OAuth sessions. `prefix` keeps identity mode's sign-ins, which are revoked
+ * in the callback, apart from the sessions it keeps (see `mode` in `auth.ts`):
+ * a sign-in stores its session under the DID, and an identity-only sign-in must
+ * not overwrite a kept session for the same DID on its way to being revoked.
+ */
+export function sessionStore(store: AuthStore, sealer: Sealer, prefix = "oauth:"): SessionStore {
+  return dpopStore<Session>(store, sealer, prefix, OAUTH_SESSION_TTL_SECONDS);
 }

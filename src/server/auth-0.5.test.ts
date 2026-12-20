@@ -67,6 +67,7 @@ describe("identity mode", () => {
       user: expect.objectContaining({ did: "did:plc:alice", handle: "alice.bsky.social" }),
       request: expect.any(Request),
       flow: { context: { mode: "login" }, returnTo: "/inbox", callbackPath: "/callback" },
+      keptSession: false,
     });
     // The tokens are revoked once the DID is proved.
     expect(signOut).toHaveBeenCalled();
