@@ -13,6 +13,7 @@
  * same: the metadata's `scope` bounds what the client may ask for, and some
  * authorization servers reject a request that asks for more than it declares.
  */
+export { grantsScope } from "../scope-grants.js";
 
 /** What a conditional scope's test is told about the account signing in. */
 export interface PdsInfo {

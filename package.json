@@ -1,6 +1,6 @@
 {
   "name": "@bbthorson/atproto-cf-auth",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Bluesky (AT-Proto OAuth) sign-in for apps on Cloudflare Workers, built on @atproto/oauth-client: a Web Crypto runtime, Worker-safe identity resolvers, server routes, D1/KV/Postgres session stores, and framework-free browser primitives.",
   "license": "MIT",
   "type": "module",
@@ -16,6 +16,10 @@
     "./server": {
       "types": "./dist/server/index.d.ts",
       "default": "./dist/server/index.js"
+    },
+    "./spaces": {
+      "types": "./dist/spaces/index.d.ts",
+      "default": "./dist/spaces/index.js"
     },
     "./client": {
       "types": "./dist/client.d.ts",
@@ -42,7 +46,9 @@
     "@atproto-labs/did-resolver": "^0.4.0",
     "@atproto/did": "^0.5.7",
     "@atproto/jwk-jose": "^0.2.5",
-    "@atproto/oauth-client": "^0.10.2"
+    "@atproto/oauth-client": "^0.10.2",
+    "@atproto/oauth-scopes": "^0.6.0",
+    "@atproto/syntax": "^0.8.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.2",

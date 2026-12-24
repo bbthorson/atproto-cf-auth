@@ -11,6 +11,7 @@ export {
   type SignInFlow,
 } from "./auth.js";
 export {
+  grantsScope,
   joinScopes,
   pdsServesMethod,
   type ConditionalScope,
