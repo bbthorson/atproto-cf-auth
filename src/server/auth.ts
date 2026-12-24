@@ -21,6 +21,7 @@ import {
   type AuthErrorCode,
   type User,
 } from "../shared.js";
+import { grantsScope } from "../scope-grants.js";
 import { edgeDidResolver, edgeFetch } from "./edge.js";
 import { appendSetCookie, clearCookie, readCookie, serializeCookie } from "./cookies.js";
 import { webRuntime, sessionStore, stateStore } from "./runtime.js";
@@ -480,10 +481,9 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
     return client;
   }
 
-  /** Does a granted scope include any of `extraScopes`? */
-  function grantsExtra(granted: string | undefined): boolean {
-    if (!granted || extraScopes.size === 0) return false;
-    return granted.split(" ").some((token) => extraScopes.has(token));
+  /** Does a granted scope allow any of `extraScopes`? */
+  function grantsExtra(granted: string | undefined, did: string): boolean {
+    return [...extraScopes].some((token) => grantsScope(granted, token, did));
   }
 
   function originFor(explicit: string | undefined): string {
@@ -830,7 +830,7 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
     }
     let keptSession = !identityOnly;
     if (identityOnly) {
-      if (grantsExtra(granted)) {
+      if (grantsExtra(granted, did)) {
         // Kept: move it from the sign-in store to the kept one. A session
         // already kept for this DID is revoked first, so its tokens don't
         // outlive the grant that replaces them.

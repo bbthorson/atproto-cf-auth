@@ -28,7 +28,7 @@ const nonceCookie = (cookies: string[]) => cookies[0]!.split(";")[0]!;
  * session under the DID in the client's own session store, so the test sees
  * which store a sign-in landed in.
  */
-async function setup(initialGrant: string) {
+async function setup(initialGrant: string, extraScope = POSTING) {
   let granted = initialGrant;
   const store = memoryStore();
   const sealer = new Sealer(SECRET);
@@ -57,7 +57,7 @@ async function setup(initialGrant: string) {
     store,
     secret: SECRET,
     mode: "identity",
-    extraScopes: [POSTING],
+    extraScopes: [extraScope],
     onSignIn,
   });
   async function signIn(extraScope?: string) {
@@ -84,6 +84,21 @@ describe("identity mode with an extra scope", () => {
     expect(await keptStore.get(DID)).toBeDefined();
     expect(await signInStore.get(DID)).toBeUndefined();
     expect(onSignIn).toHaveBeenCalledWith(expect.objectContaining({ keptSession: true, scope: `atproto ${POSTING}` }));
+  });
+
+  it("keeps it when the server writes the granted scope another way", async () => {
+    // The reference PDS names whose space it is, where the request left it out.
+    const asked = "space:com.example.shop?action=read&manage=create";
+    const { signIn, onSignIn, signOut, keptStore } = await setup(
+      `atproto space:com.example.shop?authority=${DID}&action=read&manage=create`,
+      asked,
+    );
+
+    await signIn(asked);
+
+    expect(signOut).not.toHaveBeenCalled();
+    expect(await keptStore.get(DID)).toBeDefined();
+    expect(onSignIn).toHaveBeenCalledWith(expect.objectContaining({ keptSession: true }));
   });
 
   it("leaves a kept session alone when an ordinary sign-in follows", async () => {

@@ -251,7 +251,7 @@ as `conditionalScopes`. Each is asked for at sign-in; if the server refuses the
 request with `invalid_scope`, the sign-in is asked again with `scope` alone, so
 a conditional scope never costs anyone their sign-in. (atproto requires pushed
 authorization requests, so the refusal comes back before anyone is sent to the
-server.) Check the session's granted scope before using one.
+server.) Check the session's granted scope before using one, with `grantsScope`.
 
 ```ts
 createAtprotoAuth({
@@ -271,6 +271,25 @@ convention for listing the methods a service serves. Bluesky's reference PDS
 doesn't serve that method, so it fails there even where the PDS supports the
 method; use it only where you know the PDSes your users are on answer it.
 
+**Checking what was granted.** Don't look for your scope's text in the granted
+one: a server may write it back another way. The reference PDS, asked for
+`space:com.example.notes?action=read`, grants
+`space:com.example.notes?authority=<their DID>&action=read`. `grantsScope`
+compares what the two allow:
+
+```ts
+import { grantsScope } from "@bbthorson/atproto-cf-auth/server";
+
+const { scope } = await session.getTokenInfo();
+if (grantsScope(scope, NOTES_SCOPE, session.did)) {
+  // everything in NOTES_SCOPE was granted
+}
+```
+
+A `space:`, `repo:` or `rpc:` scope counts when the grant is as wide or wider;
+anything else has to be granted as asked. It doesn't look inside
+`transition:generic` or `include:` scopes, and answers false when it can't tell.
+
 Some scopes are for a few people only: a business claiming its account, say,
 needs a grant every other person's consent screen shouldn't list. Declare those
 as `extraScopes`, and ask for them on that one sign-in with `authorize`'s
@@ -289,13 +308,42 @@ const result = await auth.authorize(request, {
 ```
 
 An extra scope is dropped and the sign-in asked again when the server refuses it
-with `invalid_scope`, like a conditional scope, so read the granted scope before
-relying on it. Asking for one not declared in `extraScopes` throws.
+with `invalid_scope`, like a conditional scope, so check the granted scope
+(`grantsScope`) before relying on it. Asking for one not declared in `extraScopes` throws.
 
 The client metadata publishes `scope`, every conditional scope and every extra
 scope, whichever a given sign-in asks for. That `scope` is the most the client
 may ever ask for, and some authorization servers reject a request for anything
 beyond it.
+
+### Spaces
+
+`@bbthorson/atproto-cf-auth/spaces` spells the addresses and scopes of
+permissioned spaces, and reads them back. It makes no requests and brings in none
+of the sign-in code.
+
+```ts
+import { spaceScope, spaceUri, parseSpaceRecordUri, grantsScope } from "@bbthorson/atproto-cf-auth/spaces";
+
+const NOTES_SCOPE = spaceScope({
+  type: "com.example.space.notes",
+  collections: ["com.example.note"],
+  actions: ["read", "create", "delete"],
+  manage: ["create"],
+}); // for createAtprotoAuth's conditionalScopes or extraScopes
+
+spaceUri({ authority: did, type: "com.example.space.notes", key: "3k2a" });
+// "at:space/did:plc:…/com.example.space.notes/3k2a"
+
+parseSpaceRecordUri(uri); // { authority, type, key, author, collection, rkey } | null
+```
+
+`spaceRecordUri` and `parseSpaceUri` are the other two halves. Building one from
+a part that isn't valid throws; parsing anything that isn't exactly a space URI,
+the alpha's `at://…/space/…` spelling included, gives null. Name the
+`collections` in a scope: left out, the server takes them from the space type's
+published lexicon, so the type has to be published first. Uploading a file to
+keep in a space needs a `blob:` scope as well.
 
 ### Confidential client
 
