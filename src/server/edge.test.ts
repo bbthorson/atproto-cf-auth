@@ -1,7 +1,8 @@
 import { AtprotoDohHandleResolver } from "@atproto/oauth-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAtprotoAuth } from "./auth.js";
-import { edgeFetch } from "./edge.js";
+import { edgeDidResolver, edgeFetch, oauthFetch } from "./edge.js";
+import { MAX_RESPONSE_BYTES, MAX_RESPONSE_COMMAS } from "./limit.js";
 import { memoryStore } from "./stores/memory.js";
 
 const ORIGIN = "https://app.example";
@@ -121,5 +122,87 @@ describe("sign-in on Workers", () => {
     const res = await login();
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({ error: "authorize_failed" });
+  });
+});
+
+describe("oversized answers", () => {
+  const WEB = "did:web:evil.example";
+  const WEB_DOC = "https://evil.example/.well-known/did.json";
+  const json = (body: string, headers: Record<string, string> = {}) =>
+    new Response(body, { headers: { "content-type": "application/json", ...headers } });
+  const manyServices = (count: number) => `{"id":"${WEB}","service":[${Array(count).fill("{}").join(",")}]}`;
+
+  it("refuses a DID document that is small but holds thousands of entries", async () => {
+    // 30 KB: under the byte limit, and over 100 MB once zod has listed what is wrong with it.
+    const body = manyServices(10_000);
+    expect(body.length).toBeLessThan(MAX_RESPONSE_BYTES);
+    workersFetch({ [WEB_DOC]: () => json(body) });
+    await expect(edgeDidResolver.resolve(WEB)).rejects.toThrow(/oversized response from https:\/\/evil\.example/);
+  });
+
+  it("accepts a large but valid DID document, and refuses one entry over the limit", async () => {
+    const service = Array.from({ length: 200 }, (_, i) => ({ id: `#s${i}`, type: "T", serviceEndpoint: "https://s.example" }));
+    workersFetch({ [WEB_DOC]: () => Response.json({ id: WEB, service }) });
+    await expect(edgeDidResolver.resolve(WEB)).resolves.toMatchObject({ id: WEB });
+    workersFetch({ [WEB_DOC]: () => json(`{"id":"${WEB}","x":[1${",1".repeat(MAX_RESPONSE_COMMAS)}]}`) });
+    await expect(edgeDidResolver.resolve(WEB)).rejects.toThrow(/oversized/);
+  });
+
+  it("stops reading an endless body at the byte limit", async () => {
+    let sent = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 16_384;
+        controller.enqueue(new Uint8Array(16_384).fill(0x61));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    workersFetch({ [WEB_DOC]: () => new Response(endless) });
+    await expect(edgeDidResolver.resolve(WEB)).rejects.toThrow(/oversized/);
+    expect(cancelled).toBe(true);
+    expect(sent).toBeLessThan(MAX_RESPONSE_BYTES * 2);
+  });
+
+  it("believes a content-length that is over the limit", async () => {
+    workersFetch({ [WEB_DOC]: () => json("{}", { "content-length": String(MAX_RESPONSE_BYTES + 1) }) });
+    await expect(edgeDidResolver.resolve(WEB)).rejects.toThrow(/oversized/);
+  });
+
+  it("treats an oversized well-known handle file as unresolved", async () => {
+    workersFetch({
+      "https://cloudflare-dns.com/dns-query": noTxtRecord,
+      "https://alice.bsky.social/.well-known/atproto-did": () => new Response(`${ALICE}\n${"x".repeat(MAX_RESPONSE_BYTES)}`),
+    });
+    expect(await resolver().resolve("alice.bsky.social")).toBeNull();
+  });
+
+  it.each([`${PDS}/.well-known/oauth-protected-resource`, `${AUTH}/.well-known/oauth-authorization-server`, `${AUTH}/oauth/par`])(
+    "fails the sign-in cleanly when %s is oversized",
+    async (url) => {
+      workersFetch({ ...identity, ...authServer, [url]: () => json(`{"x":[1${",1".repeat(5000)}]}`) });
+      const res = await login();
+      expect(res.status).toBe(502);
+      expect(await res.json()).toMatchObject({ error: "authorize_failed" });
+    },
+  );
+
+  it("doesn't limit what a signed-in session reads from the PDS", async () => {
+    const records = `[1${",1".repeat(100_000)}]`;
+    workersFetch({ [`${PDS}/xrpc/com.atproto.repo.listRecords`]: () => json(records) });
+    const url = `${PDS}/xrpc/com.atproto.repo.listRecords`;
+    expect(await (await oauthFetch(url)).text()).toBe(records);
+    const write = new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(await (await oauthFetch(write)).text()).toBe(records);
+  });
+
+  it("limits a form-encoded exchange whichever way the request is passed", async () => {
+    const url = `${AUTH}/oauth/token`;
+    workersFetch({ [url]: () => json(`[1${",1".repeat(5000)}]`) });
+    const init = { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "a=b" };
+    await expect(oauthFetch(url, init)).rejects.toThrow(/oversized/);
+    await expect(oauthFetch(new Request(url, init))).rejects.toThrow(/oversized/);
   });
 });

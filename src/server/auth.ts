@@ -22,7 +22,7 @@ import {
   type User,
 } from "../shared.js";
 import { grantsScope } from "../scope-grants.js";
-import { edgeDidResolver, edgeFetch } from "./edge.js";
+import { edgeDidResolver, edgeFetch, oauthFetch } from "./edge.js";
 import { appendSetCookie, clearCookie, readCookie, serializeCookie } from "./cookies.js";
 import { webRuntime, sessionStore, stateStore } from "./runtime.js";
 import { Sealer, toB64url } from "./seal.js";
@@ -475,6 +475,7 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
         runtimeImplementation,
         handleResolver,
         didResolver: edgeDidResolver,
+        fetch: oauthFetch,
       });
       cache.set(origin, client);
     }
