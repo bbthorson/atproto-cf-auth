@@ -97,6 +97,12 @@ its own DID resolver and gives the default handle resolver a `fetch` that sends
 every handle without an `_atproto` DNS record, which is every `*.bsky.social`
 handle, fail to load.
 
+**Size limits.** Anyone can sign in from a server of their own, so what a sign-in
+downloads is limited to 64 KB and about 1,000 entries per answer: the handle's
+well-known file, the DID document, the OAuth metadata and the token answers. An
+answer over that fails the sign-in. Calls your app makes to the user's PDS with
+their session aren't limited. Your own `handleResolver` isn't either.
+
 **To call the user's PDS:** `const session = await auth.getOAuthSession(request)`,
 then `new Agent(session)` from `@atproto/api`. Tokens refresh on demand. Before
 you do this from concurrent requests (two `fetch`es from one page is enough),

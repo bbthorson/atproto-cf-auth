@@ -1,5 +1,6 @@
 import { DidError, didDocumentValidator, didWebToUrl, type Did, type DidDocument } from "@atproto/did";
 import type { DidResolver } from "@atproto-labs/did-resolver";
+import { limitResponse } from "./limit.js";
 
 /*
  * Workers refuse `redirect: "error"`, in `fetch()` and in `new Request()`
@@ -10,16 +11,41 @@ import type { DidResolver } from "@atproto-labs/did-resolver";
  * redirect.
  */
 
-/** `fetch` for the handle resolver, which passes its options straight to `fetch()`. */
+/**
+ * `fetch` for identity lookups: the handle resolver, which passes its options
+ * straight to `fetch()`, and the DID documents below. Every answer is limited
+ * in size (`limit.ts`).
+ */
 export const edgeFetch: typeof fetch = async (input, init) => {
-  if (init?.redirect !== "error") return fetch(input, init);
+  const from = originOf(input);
+  if (init?.redirect !== "error") return limitResponse(await fetch(input, init), from);
   const response = await fetch(input, { ...init, redirect: "manual" });
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
     throw new TypeError(`Refused redirect from ${String(input)}`);
   }
-  return response;
+  return limitResponse(response, from);
 };
+
+/**
+ * `fetch` for the OAuth client, which uses the one function for two things.
+ * The exchanges with the authorization server (its metadata, and the
+ * form-encoded token, revocation and pushed-authorization requests) are limited
+ * in size. Everything else is a signed-in session calling the person's PDS, and
+ * is left alone: those answers can be any size, and are the app's to read.
+ */
+export const oauthFetch: typeof fetch = async (input, init) => {
+  const response = await fetch(input, init);
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  const isForm = headers.get("content-type")?.startsWith("application/x-www-form-urlencoded") ?? false;
+  const { pathname } = new URL(input instanceof Request ? input.url : input);
+  if (!isForm && !pathname.startsWith("/.well-known/oauth-")) return response;
+  return limitResponse(response, originOf(input));
+};
+
+function originOf(input: RequestInfo | URL): string {
+  return new URL(input instanceof Request ? input.url : input).origin;
+}
 
 /**
  * DID documents for `did:plc` and `did:web`, the two methods AT-Proto allows.
