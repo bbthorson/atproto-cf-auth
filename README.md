@@ -548,6 +548,9 @@ behaviour and leaves your markup alone. Add an element with
 remembered accounts, and `data-bsky-divider` to show only when there are any.
 The form still works with JavaScript off, because it posts to `/auth/login`.
 
+The button says "Sign in" unless `button-label` says otherwise: it names no
+host, because the account may not be on Bluesky.
+
 Attributes: `base-path`, `return-to`, `label`, `placeholder`, `button-label`,
 `loading-label`, `divider-label`, `typeahead`, `remember-accounts`, `sign-up`
 (with `sign-up-prompt` and `sign-up-label`), `ignore-redirect-errors`. Event: `bsky-sign-in:error` with `{ code, message }`.
