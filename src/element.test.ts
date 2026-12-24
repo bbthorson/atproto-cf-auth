@@ -30,6 +30,17 @@ describe("<bsky-sign-in>", () => {
     expect(el.dataset["state"]).toBe("idle");
   });
 
+  it("names no host on the button by default, and goes back to that when button-label is removed", async () => {
+    const el = await mount("<bsky-sign-in></bsky-sign-in>");
+    const button = el.querySelector("button")!;
+    expect(button.textContent).toBe("Sign in");
+    expect(el.querySelector("label")!.textContent).toBe("Bluesky or Atmosphere handle");
+    el.setAttribute("button-label", "Continue");
+    expect(button.textContent).toBe("Continue");
+    el.removeAttribute("button-label");
+    expect(button.textContent).toBe("Sign in");
+  });
+
   it("shows a validation error without calling the server", async () => {
     const fetch = vi.spyOn(globalThis, "fetch");
     const el = await mount("<bsky-sign-in></bsky-sign-in>");

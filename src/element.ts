@@ -19,7 +19,7 @@
  *       <form class="my-form">
  *         <input name="handle" class="my-input" />
  *         <ul data-bsky-suggestions class="my-menu"></ul>
- *         <button class="my-button">Continue with Bluesky</button>
+ *         <button class="my-button">Sign in</button>
  *         <p data-bsky-error></p>
  *       </form>
  *     </bsky-sign-in>
@@ -183,7 +183,7 @@ export function defineSignInElement(tagName = "bsky-sign-in"): void {
       if (label) label.textContent = this.getAttribute("label") ?? "Bluesky or Atmosphere handle";
       if (this.input && this.hasAttribute("placeholder")) this.input.placeholder = this.getAttribute("placeholder")!;
       if (this.button?.classList.contains(`${C}__button`)) {
-        this.buttonText = this.getAttribute("button-label") ?? "Sign in with Bluesky";
+        this.buttonText = this.getAttribute("button-label") ?? "Sign in";
         if (this.dataset["state"] !== "loading") this.button.textContent = this.buttonText;
       }
     }
@@ -217,7 +217,7 @@ export function defineSignInElement(tagName = "bsky-sign-in"): void {
       suggestions.setAttribute("aria-label", "Suggested accounts");
       field.append(input, suggestions);
 
-      const button = el("button", `${C}__button`, this.getAttribute("button-label") ?? "Sign in with Bluesky");
+      const button = el("button", `${C}__button`, this.getAttribute("button-label") ?? "Sign in");
       button.type = "submit";
 
       const error = el("p", `${C}__error`);
