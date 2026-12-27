@@ -1,6 +1,8 @@
+import { P256Keypair } from "@atproto/crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
 import { sqliteD1 } from "../test/sqlite-d1.js";
+import { bytesToBase64Url, jsonToBase64Url } from "./base64url.js";
 import {
   D1_REPLAY_GUARD_SCHEMA,
   D1ReplayGuard,
@@ -11,6 +13,7 @@ import {
   postgresReplayGuardSchema,
   type ReplayGuard,
 } from "./replay.js";
+import { verifyServiceAuth } from "./verify.js";
 
 describe.each<[string, (now: () => number) => ReplayGuard & { sweep(): Promise<void> }]>([
   ["MemoryReplayGuard", (now) => new MemoryReplayGuard(now)],
@@ -113,5 +116,34 @@ describe("PostgresReplayGuard schema and options", () => {
     expect(POSTGRES_REPLAY_GUARD_SCHEMA).toContain("CREATE TABLE IF NOT EXISTS seen_tokens");
     expect(() => postgresReplayGuardSchema("x; DROP TABLE y")).toThrow();
     expect(() => new PostgresReplayGuard(async () => [], { table: "a.b.c" })).toThrow();
+  });
+
+  it("fails closed when query() returns an unrecognized shape without rows", async () => {
+    const emptyObjGuard = new PostgresReplayGuard(async () => ({}), { createTable: false });
+    await expect(emptyObjGuard.claim("a", 1_760_000_060)).rejects.toThrow(/rows/);
+
+    const nullGuard = new PostgresReplayGuard(async () => null, { createTable: false });
+    await expect(nullGuard.claim("a", 1_760_000_060)).rejects.toThrow(/rows/);
+
+    const signer = await P256Keypair.create();
+    const now = 1_760_000_000;
+    const h = jsonToBase64Url({ typ: "JWT", alg: "ES256" });
+    const p = jsonToBase64Url({
+      iss: "did:plc:ewvi7nxzyoun6zhxrhs64oiz",
+      aud: "did:web:api.example",
+      exp: now + 60,
+      jti: "jti-1",
+    });
+    const sig = await signer.sign(new TextEncoder().encode(`${h}.${p}`));
+    const token = `${h}.${p}.${bytesToBase64Url(sig)}`;
+
+    expect(
+      await verifyServiceAuth(token, {
+        expectedAudience: "did:web:api.example",
+        nowSec: now,
+        replayGuard: emptyObjGuard,
+        resolveDidKey: async () => signer.did(),
+      }),
+    ).toEqual({ ok: false, reason: "replay-check-failed" });
   });
 });

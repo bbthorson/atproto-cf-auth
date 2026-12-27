@@ -524,7 +524,7 @@ async function resolveDidKeysCached(
   }
 
   let storeEntry: CachedDidKeys | null = null;
-  if (!local && opts.store) {
+  if (opts.store) {
     storeEntry = await readStoreDidKeys(opts.store, iss);
     if (storeEntry && opts.nowMs - storeEntry.resolvedAt < KEY_FRESH_MS) {
       setLru(didKeyCache, iss, storeEntry);
@@ -552,7 +552,12 @@ async function resolveDidKeysCached(
     return { ok: true, keys, fromCache: false };
   } catch (err) {
     console.warn(`atproto-cf-auth: DID document resolution failed for ${iss}`, err);
-    const lastGood = local ?? storeEntry;
+    const lastGood =
+      local && storeEntry
+        ? storeEntry.resolvedAt > local.resolvedAt
+          ? storeEntry
+          : local
+        : (local ?? storeEntry);
     if (lastGood && opts.nowMs - lastGood.resolvedAt < KEY_STALE_TOLERANCE_MS) {
       setLru(didKeyCache, iss, { ...lastGood, retryNotBefore: opts.nowMs + KEY_RETRY_BACKOFF_MS });
       return { ok: true, keys: lastGood.keys, fromCache: true };

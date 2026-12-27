@@ -77,8 +77,11 @@ function workersFetch(handler: (url: string, init?: RequestInit) => Response | P
   }) as typeof fetch;
 }
 
+let warnSpy: ReturnType<typeof vi.spyOn>;
+
 beforeEach(() => {
   resetDidKeyCache();
+  warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -972,6 +975,264 @@ describe("verifyServiceAuth", () => {
 
       await verifyServiceAuth(tok, { expectedAudience: AUD, nowSec: NOW + 11, fetchImpl });
       expect(fetches).toBe(2);
+    });
+
+    it("negatively caches HTTP 200 DID documents with empty verificationMethod for 10s", async () => {
+      const signer = await P256Keypair.create();
+      const iss = "did:web:empty-vm.example";
+      let fetches = 0;
+      const fetchImpl = workersFetch(() => {
+        fetches++;
+        return new Response(didDoc(iss, []));
+      });
+      const tok = await signJwt(signer, { iss, aud: AUD, exp: NOW + 60 });
+
+      for (let i = 0; i < 3; i++) {
+        expect(
+          await verifyServiceAuth(tok, { expectedAudience: AUD, nowSec: NOW, fetchImpl }),
+        ).toEqual({ ok: false, reason: "no-atproto-key" });
+      }
+      expect(fetches).toBe(1);
+
+      expect(
+        await verifyServiceAuth(tok, { expectedAudience: AUD, nowSec: NOW + 11, fetchImpl }),
+      ).toEqual({ ok: false, reason: "no-atproto-key" });
+      expect(fetches).toBe(2);
+    });
+
+    it("evicts the least-recently-used entry at 1,000 entries", async () => {
+      const signer = await P256Keypair.create();
+      for (let i = 0; i < 1_000; i++) {
+        seedDidKeyCache(`did:web:lru-${i}.example`, signer.did(), { nowMs: NOW * 1000 });
+      }
+
+      const fetched: string[] = [];
+      const fetchImpl = workersFetch((url) => {
+        fetched.push(url);
+        const host = new URL(url).hostname;
+        const iss = `did:web:${host}`;
+        return new Response(
+          didDoc(iss, [{ id: `${iss}#atproto`, type: "Multikey", publicKeyMultibase: signer.did().slice(8) }]),
+        );
+      });
+
+      // Touch lru-0 so it moves to MRU; lru-1 becomes the oldest entry.
+      expect(
+        (
+          await verifyServiceAuth(await signJwt(signer, { iss: "did:web:lru-0.example", aud: AUD, exp: NOW + 60 }), {
+            expectedAudience: AUD,
+            nowSec: NOW,
+            fetchImpl,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(fetched).toEqual([]);
+
+      // Inserting entry 1,001 evicts lru-1 while keeping lru-0.
+      seedDidKeyCache("did:web:lru-1000.example", signer.did(), { nowMs: NOW * 1000 });
+
+      expect(
+        (
+          await verifyServiceAuth(await signJwt(signer, { iss: "did:web:lru-0.example", aud: AUD, exp: NOW + 60 }), {
+            expectedAudience: AUD,
+            nowSec: NOW,
+            fetchImpl,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(fetched).toEqual([]);
+
+      expect(
+        (
+          await verifyServiceAuth(await signJwt(signer, { iss: "did:web:lru-1.example", aud: AUD, exp: NOW + 60 }), {
+            expectedAudience: AUD,
+            nowSec: NOW,
+            fetchImpl,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(fetched).toEqual(["https://lru-1.example/.well-known/did.json"]);
+    });
+
+    it("tolerates throwing AuthStore, reads legacy { didKey } entries, and picks fresher store entries across isolates", async () => {
+      const signer = await P256Keypair.create();
+      const issThrow = "did:web:store-throw.example";
+      const throwingStore = {
+        get: async () => {
+          throw new Error("store read failed");
+        },
+        set: async () => {
+          throw new Error("store write failed");
+        },
+        delete: async () => {},
+      };
+      const okFetch = (did: string) =>
+        workersFetch(
+          () =>
+            new Response(
+              didDoc(did, [{ id: `${did}#atproto`, type: "Multikey", publicKeyMultibase: signer.did().slice(8) }]),
+            ),
+        );
+
+      expect(
+        (
+          await verifyServiceAuth(await signJwt(signer, { iss: issThrow, aud: AUD, exp: NOW + 60 }), {
+            expectedAudience: AUD,
+            nowSec: NOW,
+            store: throwingStore,
+            fetchImpl: okFetch(issThrow),
+          })
+        ).ok,
+      ).toBe(true);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+
+      // Legacy single-key cache shape ({ didKey, resolvedAt }) verifies without fetching.
+      const issLegacy = "did:web:legacy-cache.example";
+      const store = memoryStore(() => NOW * 1000);
+      await store.set(
+        `didkey:${issLegacy}`,
+        JSON.stringify({ didKey: signer.did(), resolvedAt: NOW * 1000 }),
+        86_400,
+      );
+      let fetches = 0;
+      const counting503 = workersFetch(() => {
+        fetches++;
+        return new Response("down", { status: 503 });
+      });
+      expect(
+        (
+          await verifyServiceAuth(await signJwt(signer, { iss: issLegacy, aud: AUD, exp: NOW + 60 }), {
+            expectedAudience: AUD,
+            nowSec: NOW,
+            store,
+            fetchImpl: counting503,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(fetches).toBe(0);
+
+      // Cold isolate falls back to a 2h-old stale AuthStore entry during a 503 outage.
+      resetDidKeyCache();
+      const t2h = NOW + 2 * 3600;
+      expect(
+        (
+          await verifyServiceAuth(await signJwt(signer, { iss: issLegacy, aud: AUD, exp: t2h + 60 }), {
+            expectedAudience: AUD,
+            nowSec: t2h,
+            store,
+            fetchImpl: counting503,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(fetches).toBe(1);
+
+      // Warm isolate with a 25h-old local entry picks up a fresh (30m-old) store entry without fetching.
+      const issFreshStore = "did:web:fresher-store.example";
+      const t25h = NOW + 25 * 3600;
+      const freshStore = memoryStore(() => t25h * 1000);
+      seedDidKeyCache(issFreshStore, signer.did(), { nowMs: NOW * 1000 });
+      await freshStore.set(
+        `didkey:${issFreshStore}`,
+        JSON.stringify({ keys: { atproto: signer.did() }, resolvedAt: (t25h - 1800) * 1000 }),
+        86_400,
+      );
+      fetches = 0;
+      expect(
+        (
+          await verifyServiceAuth(await signJwt(signer, { iss: issFreshStore, aud: AUD, exp: t25h + 60 }), {
+            expectedAudience: AUD,
+            nowSec: t25h,
+            store: freshStore,
+            fetchImpl: counting503,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(fetches).toBe(0);
+
+      // Warm isolate with a 25h-old local entry falls back to a 2h-old stale store entry during a 503 outage.
+      const issStaleStore = "did:web:stale-store-wins.example";
+      const staleStore = memoryStore(() => t25h * 1000);
+      seedDidKeyCache(issStaleStore, signer.did(), { nowMs: NOW * 1000 });
+      await staleStore.set(
+        `didkey:${issStaleStore}`,
+        JSON.stringify({ keys: { atproto: signer.did() }, resolvedAt: (t25h - 2 * 3600) * 1000 }),
+        86_400,
+      );
+      fetches = 0;
+      expect(
+        (
+          await verifyServiceAuth(await signJwt(signer, { iss: issStaleStore, aud: AUD, exp: t25h + 60 }), {
+            expectedAudience: AUD,
+            nowSec: t25h,
+            store: staleStore,
+            fetchImpl: counting503,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(fetches).toBe(1);
+    });
+
+    it("handles malformed headers/did:web paths, trailing-dot localhost SSRF, and custom resolveDidKey failures", async () => {
+      const signer = await P256Keypair.create();
+      let fetches = 0;
+      const fetchImpl = workersFetch(() => {
+        fetches++;
+        return new Response("{}");
+      });
+
+      for (const badHeader of [
+        { typ: 123, alg: "ES256" },
+        { typ: "JWT", alg: "ES256", kid: "" },
+        { typ: "JWT", alg: "ES256", kid: 123 },
+      ]) {
+        const h = jsonToBase64Url(badHeader);
+        const p = jsonToBase64Url({ iss: ISS, aud: AUD, exp: NOW + 60 });
+        const sig = await signer.sign(encoder.encode(`${h}.${p}`));
+        expect(
+          await verifyServiceAuth(`${h}.${p}.${bytesToBase64Url(sig)}`, {
+            expectedAudience: AUD,
+            nowSec: NOW,
+            fetchImpl,
+          }),
+        ).toEqual({ ok: false, reason: "malformed-token" });
+      }
+
+      for (const badDid of ["did:web:example.com:..:admin", "did:web:example.com%2Fevil"]) {
+        expect(
+          await verifyServiceAuth(await signJwt(signer, { iss: badDid, aud: AUD, exp: NOW + 60 }), {
+            expectedAudience: AUD,
+            nowSec: NOW,
+            fetchImpl,
+          }),
+        ).toEqual({ ok: false, reason: "malformed-claims" });
+      }
+
+      expect(
+        await verifyServiceAuth(await signJwt(signer, { iss: "did:web:localhost.", aud: AUD, exp: NOW + 60 }), {
+          expectedAudience: AUD,
+          nowSec: NOW,
+          fetchImpl,
+        }),
+      ).toEqual({ ok: false, reason: "did-resolution-failed" });
+      expect(fetches).toBe(0);
+
+      const tok = await signJwt(signer, { iss: ISS, aud: AUD, exp: NOW + 60 });
+      expect(
+        await verifyServiceAuth(tok, {
+          expectedAudience: AUD,
+          nowSec: NOW,
+          resolveDidKey: async () => null,
+        }),
+      ).toEqual({ ok: false, reason: "no-atproto-key" });
+      expect(
+        await verifyServiceAuth(tok, {
+          expectedAudience: AUD,
+          nowSec: NOW,
+          resolveDidKey: async () => {
+            throw new Error("resolver down");
+          },
+        }),
+      ).toEqual({ ok: false, reason: "did-resolution-failed" });
     });
   });
 });

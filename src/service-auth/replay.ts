@@ -197,7 +197,10 @@ function extractRows(result: unknown): Array<Record<string, unknown>> {
     ? result
     : typeof result === "object" && result !== null && "rows" in result && Array.isArray(result.rows)
       ? result.rows
-      : [];
+      : null;
+  if (rows === null) {
+    throw new Error("PostgresReplayGuard: database query() result did not include rows");
+  }
   return rows.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null);
 }
 
