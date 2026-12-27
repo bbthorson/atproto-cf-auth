@@ -465,6 +465,90 @@ In development, open the app at `http://127.0.0.1:<port>`, not `localhost`.
 Bluesky redirects back to the loopback IP, and cookies set on `localhost` don't
 follow.
 
+## Service auth
+
+`@bbthorson/atproto-cf-auth/service-auth` signs and verifies AT-Proto
+inter-service JWTs on Workers without `nodejs_compat`. It has no runtime
+dependency on `@atproto/oauth-client` or `@atproto/jwk-jose`; verification uses
+pure-JS `@atproto/crypto` so both `ES256` (P-256) and `ES256K` (secp256k1)
+tokens work.
+
+### Signing
+
+```ts
+import {
+  createServiceAuthSigner,
+  importPrivateKeyJwk,
+  importPrivateKeyPkcs8,
+  signServiceAuth,
+} from "@bbthorson/atproto-cf-auth/service-auth";
+
+const privateKey = await importPrivateKeyPkcs8(env.SERVICE_PRIVATE_KEY); // or importPrivateKeyJwk(jwk)
+const sign = createServiceAuthSigner({
+  iss: "did:web:app.example",
+  aud: "did:web:api.example",
+  privateKey,
+});
+
+const token = await sign("com.example.sync.push"); // ES256, kid: "atproto", lifetimeSec: 60, random jti
+```
+
+WebCrypto emits unnormalized P-256 signatures roughly half the time;
+`signServiceAuth` normalizes `s` to canonical low-S (`s <= floor(n / 2)`), as
+AT-Proto requires. A 16-byte random `jti` is minted by default; pass a string to
+override it, or `false`/`null` to omit it.
+
+### Verifying
+
+```ts
+import {
+  D1ReplayGuard,
+  requestLxm,
+  verifyServiceAuth,
+} from "@bbthorson/atproto-cf-auth/service-auth";
+
+const replayGuard = new D1ReplayGuard(env.DB);
+
+const lxm = requestLxm(new URL(request.url).pathname);
+const result = await verifyServiceAuth(bearerToken, {
+  expectedAudience: "did:web:api.example", // or [did, `${did}#service`]
+  ...(lxm ? { expectedLxm: lxm } : {}),
+  isAllowedIssuer: (iss) => ALLOWED_DIDS.has(iss),
+  store: d1Store(env.DB), // optional shared DID key cache (didkey: prefix)
+  replayGuard,            // optional; pass requireJti: true to refuse tokens without jti
+});
+```
+
+Checks run in strict order: JWT shape, `alg` (`ES256` or `ES256K`), `typ`
+blocklist (`at+jwt`, `refresh+jwt`, `dpop+jwt`), claims shape (`did:plc:` or
+`did:web:` issuer), `isAllowedIssuer` before any store read or fetch, DID
+resolution, signature (strict low-S, curve matching `alg`), `aud`/`lxm`/skew/lifetime
+bounds (default 600s max lifetime, 30s skew), and finally `replayGuard.claim` so
+invalid or expired tokens never poison the replay store.
+
+DID documents are fetched directly over HTTPS with `redirect: "manual"`
+(refusing 3xx and `opaqueredirect` without hitting Workers' `redirect: "error"`
+exception), localhost/private/link-local hosts blocked, a 5s timeout covering
+the body read, a 256 KiB body cap, and `doc.id === iss`. Keys matching the
+JWT's `kid` (default `#atproto`) are kept in a bounded isolate LRU and optional
+shared `AuthStore` (`didkey:` prefix): 1h fresh TTL, 24h stale tolerance on
+transient outages, 10s negative cache, and at most one force-refresh per 60s
+on a signature mismatch or missing `kid` for key rotation.
+
+### Replay guards
+
+`D1ReplayGuard(env.DB)` (`INSERT OR IGNORE`) and `PostgresReplayGuard(query)`
+(`INSERT ... ON CONFLICT DO NOTHING`, fitting Neon, Hyperdrive, `node-postgres`,
+and PGlite) claim `${iss} ${jti}` atomically. Both create `seen_tokens` on first
+use, expose `sweep()` for scheduled cleanup, and export SQL schemas
+(`D1_REPLAY_GUARD_SCHEMA`, `d1ReplayGuardSchema`, `POSTGRES_REPLAY_GUARD_SCHEMA`,
+`postgresReplayGuardSchema`) for `createTable: false`. `MemoryReplayGuard` is
+for tests and single-process dev only.
+
+Do not implement `ReplayGuard` over `AuthStore.get`/`set` (non-atomic
+check-then-act race) or eventually-consistent Cloudflare KV (cross-region
+replay window).
+
 ## Browser
 
 ### Headless client

@@ -13,7 +13,16 @@ export function sqliteD1(): D1DatabaseLike {
     return {
       bind: (...next: unknown[]) => statement(query, next),
       first: async <T>() => (db.prepare(query).get(...args) ?? null) as T | null,
-      run: async () => db.prepare(query).run(...args),
+      run: async () => {
+        const res = db.prepare(query).run(...args);
+        return {
+          success: true,
+          meta: {
+            changes: Number(res.changes),
+            last_row_id: Number(res.lastInsertRowid),
+          },
+        };
+      },
     };
   };
   return { prepare: (query) => statement(query) };
