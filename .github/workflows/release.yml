@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes @bbthorson/atproto-cf-auth to npm when a version tag is pushed.
+# Publishes @phonicfactory/atproto-cf-auth to npm when a version tag is pushed.
 #
 # To cut a release:
 #   1. bump `version` in package.json (and package-lock.json) and land it on main
@@ -14,7 +14,7 @@ name: Release
 # Authentication is npm trusted publishing: npm exchanges this run's short-lived
 # GitHub OIDC token for publish rights, so no npm token is stored anywhere. It
 # needs a one-time setup on npmjs.com: the package -> Settings -> Trusted
-# Publisher -> GitHub Actions, with repository bbthorson/atproto-cf-auth and
+# Publisher -> GitHub Actions, with repository phonicfactory/atproto-cf-auth and
 # workflow file `release.yml`. The filename is part of that trust policy:
 # renaming this file breaks publishing until the policy is updated to match.
 # Trusted publishing also attaches build provenance to the tarball.
@@ -40,18 +40,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: phonicfactory/.github/actions/setup-node@v1
         with:
-          node-version: 26
-          cache: npm
           registry-url: https://registry.npmjs.org
 
       # The full gate again, rather than trusting CI passed on the commit this
       # tag points at: a tag can point at a commit that never opened a PR.
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - run: npm run verify
 
       - name: Read the package
         id: pkg
