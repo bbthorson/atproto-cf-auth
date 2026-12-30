@@ -1,4 +1,4 @@
-# @bbthorson/atproto-cf-auth
+# @phonicfactory/atproto-cf-auth
 
 Bluesky sign-in (AT-Proto OAuth) for apps on Cloudflare Workers. It has a
 server half that runs the OAuth flow and keeps sessions, and a framework-free
@@ -51,7 +51,7 @@ talks to the PDS directly, use `@atproto/oauth-client-browser`.
 ## Server
 
 ```ts
-import { createAtprotoAuth, d1Store } from "@bbthorson/atproto-cf-auth/server";
+import { createAtprotoAuth, d1Store } from "@phonicfactory/atproto-cf-auth/server";
 
 let auth: ReturnType<typeof createAtprotoAuth> | undefined;
 
@@ -284,7 +284,7 @@ one: a server may write it back another way. The reference PDS, asked for
 compares what the two allow:
 
 ```ts
-import { grantsScope } from "@bbthorson/atproto-cf-auth/server";
+import { grantsScope } from "@phonicfactory/atproto-cf-auth/server";
 
 const { scope } = await session.getTokenInfo();
 if (grantsScope(scope, NOTES_SCOPE, session.did)) {
@@ -324,12 +324,12 @@ beyond it.
 
 ### Spaces
 
-`@bbthorson/atproto-cf-auth/spaces` spells the addresses and scopes of
+`@phonicfactory/atproto-cf-auth/spaces` spells the addresses and scopes of
 permissioned spaces, and reads them back. It makes no requests and brings in none
 of the sign-in code.
 
 ```ts
-import { spaceScope, spaceUri, parseSpaceRecordUri, grantsScope } from "@bbthorson/atproto-cf-auth/spaces";
+import { spaceScope, spaceUri, parseSpaceRecordUri, grantsScope } from "@phonicfactory/atproto-cf-auth/spaces";
 
 const NOTES_SCOPE = spaceScope({
   type: "com.example.space.notes",
@@ -400,7 +400,7 @@ tokens in time. `durableObjectLock` closes the race: each user's restores queue
 at one Durable Object, wherever they run.
 
 ```ts
-import { AuthLock, createAtprotoAuth, durableObjectLock } from "@bbthorson/atproto-cf-auth/server";
+import { AuthLock, createAtprotoAuth, durableObjectLock } from "@phonicfactory/atproto-cf-auth/server";
 
 export { AuthLock }; // the Durable Object class, exported from your Worker's entry
 
@@ -467,7 +467,7 @@ follow.
 
 ## Service auth
 
-`@bbthorson/atproto-cf-auth/service-auth` signs and verifies AT-Proto
+`@phonicfactory/atproto-cf-auth/service-auth` signs and verifies AT-Proto
 inter-service JWTs on Workers without `nodejs_compat`. It has no runtime
 dependency on `@atproto/oauth-client` or `@atproto/jwk-jose`; verification uses
 pure-JS `@atproto/crypto` so both `ES256` (P-256) and `ES256K` (secp256k1)
@@ -481,7 +481,7 @@ import {
   importPrivateKeyJwk,
   importPrivateKeyPkcs8,
   signServiceAuth,
-} from "@bbthorson/atproto-cf-auth/service-auth";
+} from "@phonicfactory/atproto-cf-auth/service-auth";
 
 const privateKey = await importPrivateKeyPkcs8(env.SERVICE_PRIVATE_KEY); // or importPrivateKeyJwk(jwk)
 const sign = createServiceAuthSigner({
@@ -505,7 +505,7 @@ import {
   D1ReplayGuard,
   requestLxm,
   verifyServiceAuth,
-} from "@bbthorson/atproto-cf-auth/service-auth";
+} from "@phonicfactory/atproto-cf-auth/service-auth";
 
 const replayGuard = new D1ReplayGuard(env.DB);
 
@@ -554,7 +554,7 @@ replay window).
 ### Headless client
 
 ```ts
-import { createAuthClient, takeAuthError, HANDLE_INPUT_ATTRIBUTES } from "@bbthorson/atproto-cf-auth/client";
+import { createAuthClient, takeAuthError, HANDLE_INPUT_ATTRIBUTES } from "@phonicfactory/atproto-cf-auth/client";
 
 const auth = createAuthClient();          // { basePath: "/auth" }
 const user = await auth.getUser();        // null when signed out
@@ -579,7 +579,7 @@ phones don't capitalise the handle and password managers offer it.
 The pieces behind a "Continue as @alice" sign-in screen, for any framework:
 
 ```ts
-import { createRecentAccounts, createSignInController } from "@bbthorson/atproto-cf-auth/client";
+import { createRecentAccounts, createSignInController } from "@phonicfactory/atproto-cf-auth/client";
 
 const accounts = createRecentAccounts();            // localStorage; pass `storage` for React Native
 
@@ -613,7 +613,7 @@ own.
 ### `<bsky-sign-in>`
 
 ```html
-<script type="module">import "@bbthorson/atproto-cf-auth/element";</script>
+<script type="module">import "@phonicfactory/atproto-cf-auth/element";</script>
 
 <bsky-sign-in return-to="/campaigns" button-label="Continue" typeahead remember-accounts></bsky-sign-in>
 ```
@@ -625,7 +625,7 @@ It renders into the light DOM with plain classes and sets
 `__suggestions`, `__suggestion`, `__avatar` (`__avatar--empty` without a
 picture), `__identity`, `__name`, `__handle`, `__button`, `__error`.
 
-For a starting point, import `@bbthorson/atproto-cf-auth/element.css`. It
+For a starting point, import `@phonicfactory/atproto-cf-auth/element.css`. It
 inherits the page's font and text colour, and takes its other choices from
 custom properties (`--bsky-sign-in-accent`, `-accent-text`, `-surface`, `-border`, `-muted`,
 `-hover`, `-error`, `-radius`, `-card-radius`, `-avatar-size`, `-gap`), so a
