@@ -47,6 +47,7 @@ const resolverProto = Object.getPrototypeOf(
     sessionStore: { get: async () => undefined, set: async () => undefined, del: async () => undefined },
     runtimeImplementation: webRuntime(),
     handleResolver: "https://resolver.invalid",
+    safeFetch: fetch,
   }).oauthResolver,
 );
 

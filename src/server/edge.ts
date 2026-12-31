@@ -11,21 +11,24 @@ import { limitResponse } from "./limit.js";
  * redirect.
  */
 
+/** `fetch`, with `redirect: "error"` done in a way Workers accept. */
+const refusingRedirects: typeof fetch = async (input, init) => {
+  if (init?.redirect !== "error") return fetch(input, init);
+  const response = await fetch(input, { ...init, redirect: "manual" });
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel();
+    throw new TypeError(`Refused redirect from ${input instanceof Request ? input.url : String(input)}`);
+  }
+  return response;
+};
+
 /**
  * `fetch` for identity lookups: the handle resolver, which passes its options
  * straight to `fetch()`, and the DID documents below. Every answer is limited
  * in size (`limit.ts`).
  */
-export const edgeFetch: typeof fetch = async (input, init) => {
-  const from = originOf(input);
-  if (init?.redirect !== "error") return limitResponse(await fetch(input, init), from);
-  const response = await fetch(input, { ...init, redirect: "manual" });
-  if (response.status >= 300 && response.status < 400) {
-    await response.body?.cancel();
-    throw new TypeError(`Refused redirect from ${String(input)}`);
-  }
-  return limitResponse(response, from);
-};
+export const edgeFetch: typeof fetch = async (input, init) =>
+  limitResponse(await refusingRedirects(input, init), originOf(input));
 
 /**
  * `fetch` for the OAuth client, which uses the one function for two things.
@@ -33,9 +36,13 @@ export const edgeFetch: typeof fetch = async (input, init) => {
  * form-encoded token, revocation and pushed-authorization requests) are limited
  * in size. Everything else is a signed-in session calling the person's PDS, and
  * is left alone: those answers can be any size, and are the app's to read.
+ *
+ * It is also the client's `safeFetch`, for hosts that users choose. The library
+ * wants one that can't reach a private network. A Worker's `fetch` has none to
+ * reach; anywhere else, the network has to block that itself.
  */
 export const oauthFetch: typeof fetch = async (input, init) => {
-  const response = await fetch(input, init);
+  const response = await refusingRedirects(input, init);
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   const isForm = headers.get("content-type")?.startsWith("application/x-www-form-urlencoded") ?? false;
   const { pathname } = new URL(input instanceof Request ? input.url : input);

@@ -86,7 +86,7 @@ function login(): Promise<Response> {
 }
 
 const resolver = () =>
-  new AtprotoDohHandleResolver({ dohEndpoint: "https://cloudflare-dns.com/dns-query", fetch: edgeFetch });
+  new AtprotoDohHandleResolver({ dohEndpoint: "https://cloudflare-dns.com/dns-query", fetch: edgeFetch, safeFetch: edgeFetch });
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -122,6 +122,22 @@ describe("sign-in on Workers", () => {
     const res = await login();
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({ error: "authorize_failed" });
+  });
+});
+
+describe("oauthFetch", () => {
+  const url = `${PDS}/.well-known/oauth-protected-resource`;
+
+  it("refuses a redirect without passing Workers a mode they reject", async () => {
+    workersFetch({ [url]: () => new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } }) });
+    await expect(oauthFetch(url, { redirect: "error" })).rejects.toThrow(/Refused redirect from https:\/\/pds\.example/);
+    expect(globalThis.fetch).toHaveBeenCalledWith(url, expect.objectContaining({ redirect: "manual" }));
+  });
+
+  it("leaves other redirect modes alone", async () => {
+    workersFetch({ [url]: () => Response.json({ ok: true }) });
+    await oauthFetch(url, { redirect: "follow" });
+    expect(globalThis.fetch).toHaveBeenCalledWith(url, { redirect: "follow" });
   });
 });
 

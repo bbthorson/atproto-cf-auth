@@ -393,7 +393,7 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
   const store = options.store;
   const handleResolver =
     options.handleResolver ??
-    new AtprotoDohHandleResolver({ dohEndpoint: "https://cloudflare-dns.com/dns-query", fetch: edgeFetch });
+    new AtprotoDohHandleResolver({ dohEndpoint: "https://cloudflare-dns.com/dns-query", fetch: edgeFetch, safeFetch: edgeFetch });
   const runtimeImplementation = webRuntime(options.requestLock);
   const clients = new Map<string, OAuthClient>();
   const sessions = sessionStore(store, sealer);
@@ -476,6 +476,7 @@ export function createAtprotoAuth(options: AtprotoAuthOptions): AtprotoAuth {
         handleResolver,
         didResolver: edgeDidResolver,
         fetch: oauthFetch,
+        safeFetch: oauthFetch,
       });
       cache.set(origin, client);
     }
