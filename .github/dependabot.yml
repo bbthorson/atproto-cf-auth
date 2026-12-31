@@ -1,0 +1,47 @@
+# The shared Phonic Factory update setup (phonicfactory/.github, FACTORY.md).
+# Small updates arrive in one pull request a week, after a week's wait, so a
+# broken or hijacked release is usually caught before it gets here. Security
+# fixes don't wait. Nothing merges by itself.
+version: 2
+updates:
+  # The actions are pinned to commits; this moves the commit and its version comment.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # One lockfile at the root covers every workspace.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+      # Ours: no need to wait.
+      exclude: ["@phonicfactory/*"]
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      ours:
+        applies-to: version-updates
+        patterns: ["@phonicfactory/*"]
+      # A major version gets its own pull request.
+      minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # Follows the Node version in .nvmrc, which every repo raises together.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # Raised across every repo together, once Astro's checker supports 7.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
